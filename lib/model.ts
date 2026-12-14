@@ -6,6 +6,19 @@ export interface GiftPreferences {
   avoid: string;
 }
 
+export const MAX_GIFT_PHOTOS = 5;
+
+export interface GiftRecord {
+  caption: string;
+  photo: boolean;
+  version: number;
+  photos?: string[];
+}
+
+export function giftPhotoIds(gift?: GiftRecord) {
+  return [...(gift?.photo ? ["legacy"] : []), ...(gift?.photos ?? [])];
+}
+
 export interface Member {
   id: string;
   name: string;
@@ -14,7 +27,7 @@ export interface Member {
   preferences?: GiftPreferences;
   recipient?: string;
   shipped: boolean;
-  gift?: { caption: string; photo: boolean; version: number };
+  gift?: GiftRecord;
   guess?: string;
 }
 

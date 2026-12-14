@@ -20,6 +20,13 @@ const schema = [
     jpeg bytea NOT NULL,
     PRIMARY KEY (group_id, member_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS angel_gift_photos (
+    group_id text REFERENCES angel_groups(id) ON DELETE CASCADE,
+    member_id text NOT NULL,
+    photo_id text NOT NULL,
+    jpeg bytea NOT NULL,
+    PRIMARY KEY (group_id, member_id, photo_id)
+  )`,
 ];
 
 export class DatabaseSetupError extends Error {

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, CalendarDays, Camera, Check, Copy, Gift, Heart, KeyRound, Link2, RefreshCw, Shuffle, Sparkles, Star, Users, Wallet, X } from "lucide-react";
-import type { ExchangeView, GiftPreferences, Phase } from "../lib/model";
+import { giftPhotoIds, MAX_GIFT_PHOTOS, type ExchangeView, type GiftPreferences, type Phase } from "../lib/model";
 
 function forgetGroup(id: string) {
   localStorage.removeItem(tokenKey(id));
@@ -490,7 +490,7 @@ function Workspace({ group, token, submit, busy, refresh }: {
     {exchange && <section className="panel received">
       <div className="section-heading"><h2>我收到的礼物</h2><Camera size={20} /></div>
       {self.gift && !editing ? <><p className="status"><Check size={16} /> 已登记收到礼物</p><button className="button outline small" onClick={() => setEditing(true)}>编辑礼物记录</button></> :
-        <GiftForm group={group} submit={submit} busy={busy} saved={() => setEditing(false)} />}
+        <GiftForm group={group} token={token} submit={submit} busy={busy} saved={() => setEditing(false)} />}
     </section>}
     {group.phase === "review" && <section className="panel">
       <div className="section-heading"><h2>猜猜你的秘密天使</h2><Sparkles size={20} /></div>
@@ -527,36 +527,52 @@ function Workspace({ group, token, submit, busy, refresh }: {
   </>;
 }
 
-async function preparePhoto(file: File) {
+async function preparePhoto(file: File, budget: number) {
   if (file.size > 25_000_000) throw new Error("请选择 25 MB 以内的照片。");
   const bitmap = await createImageBitmap(file).catch(() => { throw new Error("无法读取这张照片，请尝试 JPEG、PNG 或 WebP。"); });
   try {
     const canvas = document.createElement("canvas");
-    const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+
     const context = canvas.getContext("2d");
     if (!context) throw new Error("无法处理照片。");
-    context.fillStyle = "#fff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/jpeg", 0.78).split(",")[1];
+    for (const size of [1280, 960, 720, 540, 400]) {
+      const scale = Math.min(1, size / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const encoded = canvas.toDataURL("image/jpeg", 0.78).split(",")[1];
+      if (encoded.length <= budget) return encoded;
+    }
+    throw new Error("照片压缩后仍然太大，请换一张较小的照片。");
   } finally {
     bitmap.close();
   }
 }
 
-function GiftForm({ group, submit, busy, saved }: { group: ExchangeView; submit: Submit; busy: boolean; saved: () => void }) {
+function GiftForm({ group, token, submit, busy, saved }: { group: ExchangeView; token: string; submit: Submit; busy: boolean; saved: () => void }) {
   const self = group.members.find(person => person.id === group.me?.id)!;
   const [error, setError] = useState("");
   const [processing, setProcessing] = useState(false);
+  const existing = giftPhotoIds(self.gift);
   async function save(event: FormEvent<HTMLFormElement>) {
-    const { file, removePhoto, ...input } = values(event);
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const files = form.getAll("file").filter((file): file is File => file instanceof File && file.size > 0);
+    const removePhotos = form.getAll("removePhotos");
+    if (existing.length - removePhotos.length + files.length > MAX_GIFT_PHOTOS) {
+      setError(`每份礼物最多可上传 ${MAX_GIFT_PHOTOS} 张照片。`);
+      return;
+    }
     setProcessing(true);
     setError("");
     try {
-      const photo = file instanceof File && file.size ? await preparePhoto(file) : undefined;
-      if (await submit({ ...input, photo, removePhoto: removePhoto === "on", action: "gift" })) saved();
+      const photos: string[] = [];
+      for (const file of files) {
+        photos.push(await preparePhoto(file, Math.floor(1_350_000 / files.length)));
+      }
+      if (await submit({ caption: form.get("caption"), photos, removePhotos, action: "gift" })) saved();
     } catch (error) {
       setError(errorMessage(error));
     } finally {
@@ -564,21 +580,26 @@ function GiftForm({ group, submit, busy, saved }: { group: ExchangeView; submit:
     }
   }
   return <form className="form" onSubmit={save}>
-    <Field label="礼物照片（选填）"><input type="file" name="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" /></Field>
-    {self.gift?.photo && <label className="radio"><input name="removePhoto" type="checkbox" /> 移除现有照片</label>}
+    <Field label="礼物照片（选填）"><input type="file" name="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,image/avif" /></Field>
+    <p className="fine muted">最多 {MAX_GIFT_PHOTOS} 张。新照片会追加到现有照片后面。</p>
+    {self.gift && existing.length > 0 && <div className="gift-photo-grid">
+      {existing.map((photoId, index) => <div key={photoId}>
+        <PrivatePhoto id={group.id} member={self.id} photoId={photoId} version={self.gift!.version} token={token} alt={`现有照片 ${index + 1}`} />
+        <label className="radio"><input name="removePhotos" type="checkbox" value={photoId} /> 移除照片 {index + 1}</label>
+      </div>)}
+    </div>}
     <Field label="礼物说明（选填）"><textarea name="caption" defaultValue={self.gift?.caption} maxLength={400} placeholder="和大家分享你收到了什么" /></Field>
-    {group.mode === "offline" && <Field label="我在线下抽到的组员（选填）"><PersonSelect name="recipient" group={group} selected={group.me?.recipient?.id} /></Field>}
     <Alert>{error}</Alert>
     <button className="button primary small" disabled={busy || processing}>{processing ? "正在保存…" : self.gift ? "保存礼物记录" : "登记已收到"}</button>
   </form>;
 }
 
-function PrivatePhoto({ id, member, version, token, alt }: { id: string; member: string; version: number; token: string; alt: string }) {
+function PrivatePhoto({ id, member, photoId, version, token, alt }: { id: string; member: string; photoId: string; version: number; token: string; alt: string }) {
   const [src, setSrc] = useState("");
   useEffect(() => {
     const controller = new AbortController();
     let objectUrl: string | undefined;
-    fetch(`/api/photo/${id}/${member}?v=${version}`, {
+    fetch(`/api/photo/${id}/${member}?photo=${photoId}&v=${version}`, {
       headers: { Authorization: "Bearer " + token }, signal: controller.signal,
     }).then(response => {
       if (!response.ok) throw new Error("Photo");
@@ -592,7 +613,7 @@ function PrivatePhoto({ id, member, version, token, alt }: { id: string; member:
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [id, member, version, token]);
+  }, [id, member, photoId, version, token]);
   return src ? <img className="gift-photo" src={src} alt={alt} /> : <div className="photo-placeholder"><Camera size={26} /></div>;
 }
 
@@ -600,12 +621,15 @@ function GiftCard({ person, group, token, busy, submit }: {
   person: ExchangeView["members"][number]; group: ExchangeView; token: string; busy: boolean; submit: Submit;
 }) {
   const gift = person.gift!;
+  const photos = giftPhotoIds(gift);
   const reactions = group.reactions.filter(reaction => reaction.gift === person.id);
   const mine = reactions.find(reaction => reaction.author === group.me?.id);
   const scores = reactions.flatMap(reaction => reaction.score === undefined ? [] : [reaction.score]);
   const [score, setScore] = useState(mine?.score ?? 0);
   return <article className="gift-card">
-    {gift.photo ? <PrivatePhoto id={group.id} member={person.id} version={gift.version} token={token} alt={person.name + "收到的礼物"} /> :
+    {photos.length ? <div className="gift-photo-grid">
+      {photos.map((photoId, index) => <PrivatePhoto key={photoId} id={group.id} member={person.id} photoId={photoId} version={gift.version} token={token} alt={`${person.name}收到的礼物 · 照片 ${index + 1}`} />)}
+    </div> :
       <div className="photo-placeholder"><Gift size={28} /></div>}
     <div className="gift-content">
       <h3>{person.name}收到的礼物</h3>

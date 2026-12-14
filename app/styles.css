@@ -174,3 +174,5 @@ legend { font-weight: 600; font-size: .91rem; padding: 0; }
 .button.danger { color: var(--red); }
 .button.danger-fill { background: var(--red); color: var(--white); }
 .button.danger-fill:hover:not(:disabled) { background: #773732; }
+.gift-photo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.gift-photo-grid > :only-child { grid-column: 1 / -1; }

@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
-import { type Exchange, type Member, view } from "./model";
+import { type Exchange, type Member, giftPhotoIds, MAX_GIFT_PHOTOS, view } from "./model";
 import { database } from "./db";
 
 type Input = Record<string, unknown>;
@@ -189,17 +189,35 @@ export async function updateGroup(id: string, input: Input, authorization: strin
           break;
         case "gift": {
           requireCondition(canExchange(group), "抽签后可以登记礼物。");
-          if (group.mode === "offline" && input.recipient) member.recipient = choose(group, member, input, "recipient");
+          const existing = giftPhotoIds(member.gift);
+          const removals = input.removePhotos ?? [];
+          const uploads = input.photos ?? [];
+          requireCondition(Array.isArray(removals) && removals.length <= MAX_GIFT_PHOTOS &&
+            removals.every(photo => typeof photo === "string"), "要移除的照片格式无效。");
+          requireCondition(Array.isArray(uploads) && uploads.length <= MAX_GIFT_PHOTOS, "上传的照片格式或数量无效。");
+          const removeLegacy = input.removePhoto === true || removals.includes("legacy");
+          const photo = Boolean(input.photo || (!removeLegacy && member.gift?.photo));
+          const photos = (member.gift?.photos ?? []).filter(photoId => !removals.includes(photoId));
+          requireCondition(Number(photo) + photos.length + uploads.length <= MAX_GIFT_PHOTOS, "每份礼物最多可上传 5 张照片。");
+          const newJpegs = uploads.map(jpeg);
           if (input.photo) {
             await tx.query(
               "INSERT INTO angel_photos (group_id, member_id, jpeg) VALUES ($1, $2, $3) ON CONFLICT (group_id, member_id) DO UPDATE SET jpeg = EXCLUDED.jpeg",
               [id, member.id, jpeg(input.photo)],
             );
-          } else if (input.removePhoto === true) {
+          } else if (removeLegacy) {
             await tx.query("DELETE FROM angel_photos WHERE group_id = $1 AND member_id = $2", [id, member.id]);
           }
-          const photo = Boolean(input.photo || (input.removePhoto !== true && member.gift?.photo));
-          member.gift = { caption: field(input, "caption", 400, false), photo, version: (member.gift?.version ?? 0) + 1 };
+          for (const photoId of existing) {
+            if (photoId === "legacy" || !removals.includes(photoId)) continue;
+            await tx.query("DELETE FROM angel_gift_photos WHERE group_id = $1 AND member_id = $2 AND photo_id = $3", [id, member.id, photoId]);
+          }
+          for (const bytes of newJpegs) {
+            const photoId = randomUUID();
+            await tx.query("INSERT INTO angel_gift_photos (group_id, member_id, photo_id, jpeg) VALUES ($1, $2, $3, $4)", [id, member.id, photoId, bytes]);
+            photos.push(photoId);
+          }
+          member.gift = { caption: field(input, "caption", 400, false), photo, photos, version: (member.gift?.version ?? 0) + 1 };
           break;
         }
         case "react": {
