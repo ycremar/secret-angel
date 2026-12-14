@@ -5,8 +5,10 @@
 ## 部署到 Vercel
 
 1. 在 Vercel 导入本 GitHub 仓库，使用 Next.js 框架预设。
-2. 创建 Postgres 数据库（例如通过 Vercel Marketplace 连接 Neon），将池化连接字符串设为 Vercel 的 `DATABASE_URL` 环境变量。启用生产环境变量。若要使用预览部署，可以为预览单独连接一个数据库。
+2. 创建 Postgres 数据库（例如通过 Vercel Marketplace 连接 Neon），将池化连接字符串设为 Vercel 的 `DATABASE_URL` 环境变量。启用生产环境变量。应用也支持数据库集成自动添加的 `POSTGRES_URL`，优先使用非空的 `DATABASE_URL`。若要使用预览部署，可以为预览单独连接一个数据库。
 3. 部署。应用会在收到首个数据请求时自动创建两张表。连接使用的数据库角色需要能在默认 schema 中建表。组员数据和照片保存在 Postgres 中。
+
+如果页面提示数据库连接失败，在 Vercel 项目 **Settings → Environment Variables** 检查连接变量适用于当前部署环境。保存后重新部署，因为变更只会应用于新的部署。在 **Runtime Logs** 中搜索 `Secret Angel request failed` 可查看错误代码，例如 `DATABASE_URL_MISSING` 表示缺少连接变量，`28P01` 表示数据库认证失败，`42501` 表示数据库角色权限不足。
 
 ## 本地运行
 

@@ -22,10 +22,20 @@ const schema = [
   )`,
 ];
 
-async function connect(): Promise<Database> {
-  const url = process.env.DATABASE_URL;
+export class DatabaseSetupError extends Error {
+  constructor(public code: string, options?: ErrorOptions) {
+    super("Database unavailable", options);
+  }
+}
+
+export function databaseErrorCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null || !("code" in error)) return;
+  return typeof error.code === "string" && /^[A-Z0-9_]{1,40}$/.test(error.code) ? error.code : undefined;
+}
+
+async function connect(url: string | undefined): Promise<Database> {
   if (url) {
-    const sql = postgres(url, { prepare: false, max: 3, idle_timeout: 20 });
+    const sql = postgres(url, { prepare: false, max: 3, idle_timeout: 20, connect_timeout: 8 });
     const connection = (client: typeof sql | postgres.TransactionSql): Connection => ({
       async query<T>(statement: string, params: unknown[] = []) {
         return [...await client.unsafe(statement, params as postgres.ParameterOrJSON<never>[])] as T[];
@@ -39,7 +49,7 @@ async function connect(): Promise<Database> {
       },
     };
   }
-  if (process.env.NODE_ENV === "production") throw new Error("DATABASE_URL is required.");
+  if (process.env.NODE_ENV === "production") throw new DatabaseSetupError("DATABASE_URL_MISSING");
   const { PGlite } = await import("@electric-sql/pglite");
   const sql = new PGlite(".local-db");
   const connection = (client: Pick<PGlite, "query">): Connection => ({
@@ -57,15 +67,20 @@ const runtime = globalThis as typeof globalThis & { angelDb?: Promise<Database> 
 
 export function database(): Promise<Database> {
   runtime.angelDb ??= (async () => {
-    const db = await connect();
+    const url = process.env.DATABASE_URL?.trim() || process.env.POSTGRES_URL?.trim();
+    if (url && !/^postgres(?:ql)?:\/\//i.test(url)) {
+      throw new DatabaseSetupError("DATABASE_URL_INVALID");
+    }
+    const db = await connect(url);
     await db.transaction(async tx => {
-      if (process.env.DATABASE_URL) await tx.query("SELECT pg_advisory_xact_lock(1274936802)");
+      if (url) await tx.query("SELECT pg_advisory_xact_lock(1274936802)");
       for (const statement of schema) await tx.query(statement);
     });
     return db;
   })().catch(error => {
     delete runtime.angelDb;
-    throw error;
+    if (error instanceof DatabaseSetupError) throw error;
+    throw new DatabaseSetupError(databaseErrorCode(error) ?? "DATABASE_SETUP_FAILED", { cause: error });
   });
   return runtime.angelDb;
 }
