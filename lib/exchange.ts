@@ -47,10 +47,10 @@ function addRoster(input: Input, members: Member[]) {
   }
 }
 
-function register(input: Input, members: Member[], reserved?: Member) {
+function register(input: Input, members: Member[], mode: Exchange["mode"], reserved?: Member) {
   const token = randomBytes(24).toString("base64url");
   const name = reserved?.name ?? field(input, "name", 40);
-  const address = field(input, "address", 500);
+  const address = mode === "online" ? field(input, "address", 500, false) : "";
   const preferences = giftPreferences(input);
   if (reserved) {
     Object.assign(reserved, { address, preferences, tokenHash: hash(token) });
@@ -81,7 +81,7 @@ export async function createGroup(input: Input) {
   requireCondition(/^\d{4}-\d{2}-\d{2}$/.test(deadline) && Number.isFinite(+date) && date.toISOString().slice(0, 10) === deadline, "请选择有效的送礼截止日期。");
   requireCondition(input.mode === "online" || input.mode === "offline", "请选择抽签方式。");
   const members: Member[] = [];
-  const { member, token } = register(input, members);
+  const { member, token } = register(input, members, input.mode);
   if (input.mode === "offline") addRoster(input, members);
   const exchange: Exchange = {
     id: randomBytes(9).toString("base64url"), name, description, budget, deadline,
@@ -141,7 +141,7 @@ export async function updateGroup(id: string, input: Input, authorization: strin
       const slot = field(input, "slot", 36, false);
       const reserved = group.members.find(person => person.id === slot && !person.tokenHash);
       if (slot) requireCondition(group.mode === "offline" && reserved, "这个名字已被认领或移出名单。请刷新后重试。", 409);
-      ({ member, token } = register(input, group.members, reserved));
+      ({ member, token } = register(input, group.members, group.mode, reserved));
     } else {
       const member = authenticated;
       requireCondition(member, "请输入有效的个人通行码。", 401);
@@ -176,7 +176,8 @@ export async function updateGroup(id: string, input: Input, authorization: strin
           draw(group);
           break;
         case "profile":
-          member.address = field(input, "address", 500);
+          requireCondition(group.mode === "online", "线下抽签小组无需登记收件地址。");
+          member.address = field(input, "address", 500, false);
           break;
         case "recipient":
           requireCondition(group.mode === "offline", "这个小组使用线上抽签。");

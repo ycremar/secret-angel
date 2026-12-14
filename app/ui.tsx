@@ -165,7 +165,7 @@ export function Home() {
         <div className="container">
           <h2>礼物交换怎么玩</h2>
           <div className="step-grid">
-            <article><div className="step-icon green"><Users size={23} /></div><h3>邀请朋友</h3><p>定好预算和截止日期，把链接分享给朋友。大家加入小组，填写自己的收件地址。</p></article>
+            <article><div className="step-icon green"><Users size={23} /></div><h3>邀请朋友</h3><p>定好预算和截止日期，把链接分享给朋友。大家加入小组，填写自己的名字和礼物偏好。</p></article>
             <article><div className="step-icon red"><Shuffle size={23} /></div><h3>抽签送礼</h3><p>用应用随机抽签，或登记线下抽签结果。每个人都可以私下查看自己的送礼对象。</p></article>
             <article><div className="step-icon gold"><Sparkles size={23} /></div><h3>猜猜是谁送的</h3><p>晒出收到的礼物，留言、打分，猜自己的秘密天使。组织者最后统一揭晓。</p></article>
           </div>
@@ -186,7 +186,7 @@ export function Home() {
           <label className="radio"><input type="radio" name="mode" value="offline" checked={offline} onChange={() => setOffline(true)} /><span>登记线下抽签结果</span></label>
         </fieldset>
         {offline && <RosterField />}
-        <MemberFields />
+        <MemberFields showAddress={!offline} />
         <Alert>{error}</Alert>
         <button className="button primary" disabled={busy}>{busy ? "正在创建…" : "创建并加入"} <ArrowRight size={17} /></button>
       </form>
@@ -214,10 +214,16 @@ function RosterField() {
   </Field>;
 }
 
-function MemberFields({ hideName = false }: { hideName?: boolean }) {
+function AddressField({ address }: { address?: string }) {
+  return <Field label="收件地址（选填）">
+    <textarea name="address" autoComplete="street-address" defaultValue={address} maxLength={500} />
+  </Field>;
+}
+
+function MemberFields({ showAddress, hideName = false }: { showAddress: boolean; hideName?: boolean }) {
   return <>
     {!hideName && <Field label="你的名字"><input name="name" autoComplete="name" maxLength={40} required /></Field>}
-    <Field label="你的收件地址"><textarea name="address" autoComplete="street-address" maxLength={500} required /></Field>
+    {showAddress && <AddressField />}
     <PreferenceFields />
   </>;
 }
@@ -346,7 +352,7 @@ export function Group({ id }: { id: string }) {
                 {group.availableSlots.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
               </select>
             </Field>}
-            <MemberFields hideName={Boolean(slot && group.availableSlots.some(person => person.id === slot))} /><button className="button primary" disabled={busy}>加入小组 <ArrowRight size={17} /></button>
+            <MemberFields showAddress={group.mode === "online"} hideName={Boolean(slot && group.availableSlots.some(person => person.id === slot))} /><button className="button primary" disabled={busy}>加入小组 <ArrowRight size={17} /></button>
           </form> : <p>小组已停止接受新成员。已有个人通行码的组员仍可进入。</p>}
         </section> : <Workspace group={group} token={token} submit={submit} busy={busy} refresh={() => {
           setError("");
@@ -420,8 +426,8 @@ function Workspace({ group, token, submit, busy, refresh }: {
     <div className="workspace-grid">
       <section className="panel">
         <div className="section-heading"><h2>我的送礼对象</h2><Gift size={20} /></div>
-        {me.recipient ? <><strong className="recipient">{me.recipient.name}</strong>{me.recipient.address && <p className="address">{me.recipient.address}</p>}</> :
-          <p className="muted">{group.mode === "offline" ? "请选择你在线下抽到的组员。" : "组织者抽签后，你可以在这里查看送礼对象和地址。"}</p>}
+        {me.recipient ? <><strong className="recipient">{me.recipient.name}</strong>{group.mode === "online" && <p className={me.recipient.address ? "address" : "muted"}>{me.recipient.address || "对方尚未填写收件地址。"}</p>}</> :
+          <p className="muted">{group.mode === "offline" ? "请选择你在线下抽到的组员。" : "组织者抽签后，你可以在这里查看送礼对象和对方填写的资料。"}</p>}
         {me.recipient && <dl className="gift-preferences">
           <dt>想收到的礼物方向</dt>
           <dd>{me.recipient.preferences?.likes || "未填写"}</dd>
@@ -446,12 +452,12 @@ function Workspace({ group, token, submit, busy, refresh }: {
             <button className="button outline small" disabled={busy}>保存礼物偏好</button>
           </form>
         </details>
-        <details className="address-editor"><summary>编辑我的收件地址</summary>
+        {group.mode === "online" && <details className="address-editor"><summary>编辑我的收件地址</summary>
           <form className="form" key={me.address} onSubmit={event => void submit({ ...values(event), action: "profile" })}>
-            <Field label="收件地址"><textarea name="address" defaultValue={me.address} maxLength={500} required /></Field>
+            <AddressField address={me.address} />
             <button className="button outline small" disabled={busy}>保存地址</button>
           </form>
-        </details>
+        </details>}
       </section>
       <section className="panel">
         <div className="section-heading"><h2>组员</h2><span className="pill">{group.memberCount} 人</span></div>

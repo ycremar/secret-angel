@@ -58,7 +58,7 @@ export function view(exchange: Exchange, member?: Member) {
     })) : [],
     revealed: member ? exchange.revealed : undefined,
     me: member ? {
-      id: member.id, name: member.name, address: member.address,
+      id: member.id, name: member.name, address: mode === "online" ? member.address : undefined,
       preferences: member.preferences,
       organizer: member.id === exchange.organizer, guess: member.guess,
       recipient: recipient && {
