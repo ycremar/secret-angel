@@ -45,9 +45,12 @@ export function view(exchange: Exchange, member?: Member) {
   return {
     id, name, description, budget, deadline, mode, phase,
     memberCount: exchange.members.length,
+    availableSlots: !member && mode === "offline" && phase === "joining"
+      ? exchange.members.filter(person => !person.tokenHash).map(({ id, name }) => ({ id, name }))
+      : [],
     members: member ? exchange.members.map(person => ({
       id: person.id, name: person.name, shipped: person.shipped, gift: person.gift,
-      guessed: Boolean(person.guess),
+      guessed: Boolean(person.guess), joined: Boolean(person.tokenHash),
     })) : [],
     reactions: member ? exchange.reactions.map(reaction => ({
       ...reaction,

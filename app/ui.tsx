@@ -102,6 +102,7 @@ function Dialog({ title, close, children }: { title: string; close: () => void; 
 
 export function Home() {
   const [dialog, setDialog] = useState<"create" | "join">();
+  const [offline, setOffline] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [groups, setGroups] = useState<SavedGroup[]>([]);
@@ -181,9 +182,10 @@ export function Home() {
           <Field label="送礼截止日期"><input name="deadline" type="date" required /></Field>
         </div>
         <fieldset><legend>抽签方式</legend>
-          <label className="radio"><input type="radio" name="mode" value="online" defaultChecked /><span>应用随机抽签</span></label>
-          <label className="radio"><input type="radio" name="mode" value="offline" /><span>登记线下抽签结果</span></label>
+          <label className="radio"><input type="radio" name="mode" value="online" checked={!offline} onChange={() => setOffline(false)} /><span>应用随机抽签</span></label>
+          <label className="radio"><input type="radio" name="mode" value="offline" checked={offline} onChange={() => setOffline(true)} /><span>登记线下抽签结果</span></label>
         </fieldset>
+        {offline && <RosterField />}
         <MemberFields />
         <Alert>{error}</Alert>
         <button className="button primary" disabled={busy}>{busy ? "正在创建…" : "创建并加入"} <ArrowRight size={17} /></button>
@@ -206,9 +208,15 @@ function PreferenceFields({ preferences }: { preferences?: GiftPreferences }) {
   </>;
 }
 
-function MemberFields() {
+function RosterField() {
+  return <Field label="其他组员名单（选填，每行一人）">
+    <textarea name="roster" maxLength={4100} placeholder={"小林\n小陈"} />
+  </Field>;
+}
+
+function MemberFields({ hideName = false }: { hideName?: boolean }) {
   return <>
-    <Field label="你的名字"><input name="name" autoComplete="name" maxLength={40} required /></Field>
+    {!hideName && <Field label="你的名字"><input name="name" autoComplete="name" maxLength={40} required /></Field>}
     <Field label="你的收件地址"><textarea name="address" autoComplete="street-address" maxLength={500} required /></Field>
     <PreferenceFields />
   </>;
@@ -233,6 +241,7 @@ export function Group({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [credentials, setCredentials] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [slot, setSlot] = useState("");
   const [joinMode, setJoinMode] = useState<"join" | "restore">("join");
   const [shareUrl, setShareUrl] = useState("");
   const refresh = useCallback(async (current: string) => {
@@ -331,7 +340,13 @@ export function Group({ id }: { id: string }) {
           {joinMode === "restore" ? <form className="form" onSubmit={restore}>
             <Field label="个人通行码"><input name="token" required spellCheck={false} autoComplete="off" /></Field><button className="button primary" disabled={busy}>进入小组</button>
           </form> : group.phase === "joining" ? <form className="form" onSubmit={event => void submit({ ...values(event), action: "join" })}>
-            <MemberFields /><button className="button primary" disabled={busy}>加入小组 <ArrowRight size={17} /></button>
+            {group.availableSlots.length > 0 && <Field label="从名单认领你的名字">
+              <select name="slot" value={slot} onChange={event => setSlot(event.target.value)}>
+                <option value="">我的名字不在名单里</option>
+                {group.availableSlots.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
+              </select>
+            </Field>}
+            <MemberFields hideName={Boolean(slot && group.availableSlots.some(person => person.id === slot))} /><button className="button primary" disabled={busy}>加入小组 <ArrowRight size={17} /></button>
           </form> : <p>小组已停止接受新成员。已有个人通行码的组员仍可进入。</p>}
         </section> : <Workspace group={group} token={token} submit={submit} busy={busy} refresh={() => {
           setError("");
@@ -388,6 +403,7 @@ function Workspace({ group, token, submit, busy, refresh }: {
   const name = (id: string) => group.members.find(person => person.id === id)?.name;
   const [confirm, setConfirm] = useState<"draw" | "reveal">();
   const [editing, setEditing] = useState(false);
+  const [removeSlot, setRemoveSlot] = useState<ExchangeView["members"][number]>();
   return <>
     <div className="progress-bar">
       <ol>{phases.map(phase => <li className={group.phase === phase.id ? "current" : ""} key={phase.id} aria-current={group.phase === phase.id ? "step" : undefined}>{phase.title}</li>)}</ol>
@@ -442,8 +458,20 @@ function Workspace({ group, token, submit, busy, refresh }: {
         <ul className="member-list">{group.members.map(person => <li key={person.id}>
           <span className="avatar">{Array.from(person.name)[0]}</span>
           <strong>{person.name}{person.id === me.id && <small>你</small>}</strong>
-          <span className="fine muted">{group.phase === "review" || group.phase === "revealed" ? (person.guessed ? "已猜测" : "待猜测") : person.gift && person.shipped ? "已送出和收礼" : person.gift ? "已收礼" : person.shipped ? "已送出" : "已加入"}</span>
+          <span className="fine muted">{!person.joined ? "待认领" : group.phase === "review" || group.phase === "revealed" ? (person.guessed ? "已猜测" : "待猜测") : person.gift && person.shipped ? "已送出和收礼" : person.gift ? "已收礼" : person.shipped ? "已送出" : "已加入"}</span>
+          {me.organizer && !person.joined && <button className="button outline small danger" disabled={busy} aria-label={`移除 ${person.name}`} onClick={() => setRemoveSlot(person)}>移除</button>}
         </li>)}</ul>
+        {me.organizer && group.mode === "offline" && group.phase === "joining" && <details className="address-editor">
+          <summary>添加组员名单</summary>
+          <form className="form" onSubmit={async event => {
+            const form = event.currentTarget;
+            const input = values(event);
+            if (String(input.roster).trim() && await submit({ ...input, action: "addRoster" })) form.reset();
+          }}>
+            <RosterField />
+            <button className="button outline small" disabled={busy}>添加到名单</button>
+          </form>
+        </details>}
         {me.organizer && <div className="organizer">
           {group.mode === "online" && group.phase === "joining" && <button className="button primary small" disabled={busy || group.memberCount < 2} onClick={() => setConfirm("draw")}><Shuffle size={16} /> 开始抽签</button>}
           {exchange && preparing && <><p className="fine muted">{delivered} / {group.memberCount} 位组员已送出并收到礼物</p>
@@ -472,6 +500,16 @@ function Workspace({ group, token, submit, busy, refresh }: {
         {group.members.filter(person => person.gift).map(person => <GiftCard key={person.id} person={person} group={group} token={token} busy={busy} submit={submit} />)}
       </div> : <p className="muted">组员登记收礼后，礼物照片和留言会出现在这里。</p>}
     </section>}
+    {removeSlot && <Dialog title="移除名单中的组员？" close={() => setRemoveSlot(undefined)}>
+      <p>「{removeSlot.name}」还未认领。如果有人已登记抽到这位组员，对应的登记会被清空。</p>
+      <div className="dialog-actions">
+        <button className="button outline" onClick={() => setRemoveSlot(undefined)}>取消</button>
+        <button className="button danger-fill" disabled={busy} onClick={() => {
+          void submit({ action: "removeRoster", slot: removeSlot.id });
+          setRemoveSlot(undefined);
+        }}>确认移除</button>
+      </div>
+    </Dialog>}
     {confirm && <Dialog title={confirm === "draw" ? "开始抽签？" : "揭晓秘密天使？"} close={() => setConfirm(undefined)}>
       <p>{confirm === "draw" ? "抽签会为每位组员分配一位送礼对象，并关闭新成员加入。" : "揭晓后，组员将看到完整的送礼配对和礼物评分。"}</p>
       <button className="button primary" disabled={busy} onClick={async () => {

@@ -35,13 +35,31 @@ function giftPreferences(input: Input) {
   return { likes: field(input, "likes", 400, false), avoid: field(input, "avoid", 400, false) };
 }
 
-function register(input: Input, members: Member[]) {
+function addRoster(input: Input, members: Member[]) {
+  const entries = field(input, "roster", 4100, false).split(/\r?\n/).map(name => name.trim()).filter(Boolean);
+  requireCondition(members.length + entries.length <= 100, "小组最多 100 人。");
+  const names = new Set(members.map(member => member.name.toLowerCase()));
+  for (const name of entries) {
+    requireCondition(name.length <= 40, "组员名字不能超过 40 个字符。");
+    requireCondition(!names.has(name.toLowerCase()), `「${name}」已在名单里，请给重名组员加上昵称。`);
+    names.add(name.toLowerCase());
+    members.push({ id: randomUUID(), name, address: "", tokenHash: "", shipped: false });
+  }
+}
+
+function register(input: Input, members: Member[], reserved?: Member) {
   const token = randomBytes(24).toString("base64url");
-  const name = field(input, "name", 40);
-  requireCondition(!members.some(person => person.name.toLowerCase() === name.toLowerCase()), "已经有人用了这个名字，请加上昵称以便区分。");
+  const name = reserved?.name ?? field(input, "name", 40);
+  const address = field(input, "address", 500);
+  const preferences = giftPreferences(input);
+  if (reserved) {
+    Object.assign(reserved, { address, preferences, tokenHash: hash(token) });
+    return { member: reserved, token };
+  }
+  requireCondition(members.length < 100, "小组已满。");
+  requireCondition(!members.some(person => person.name.toLowerCase() === name.toLowerCase()), "这个名字已在名单里。请从名单认领自己的名字，或填写不同的昵称。");
   const member: Member = {
-    id: randomUUID(), name, address: field(input, "address", 500),
-    tokenHash: hash(token), shipped: false, preferences: giftPreferences(input),
+    id: randomUUID(), name, address, tokenHash: hash(token), shipped: false, preferences,
   };
   members.push(member);
   return { member, token };
@@ -64,6 +82,7 @@ export async function createGroup(input: Input) {
   requireCondition(input.mode === "online" || input.mode === "offline", "请选择抽签方式。");
   const members: Member[] = [];
   const { member, token } = register(input, members);
+  if (input.mode === "offline") addRoster(input, members);
   const exchange: Exchange = {
     id: randomBytes(9).toString("base64url"), name, description, budget, deadline,
     mode: input.mode, phase: "joining", organizer: member.id, members, reactions: [],
@@ -119,8 +138,10 @@ export async function updateGroup(id: string, input: Input, authorization: strin
     if (action === "join") {
       requireCondition(!member, "你已经加入这个小组。");
       requireCondition(group.phase === "joining", "这个小组已经停止接受新成员。");
-      requireCondition(group.members.length < 100, "小组已满。");
-      ({ member, token } = register(input, group.members));
+      const slot = field(input, "slot", 36, false);
+      const reserved = group.members.find(person => person.id === slot && !person.tokenHash);
+      if (slot) requireCondition(group.mode === "offline" && reserved, "这个名字已被认领或移出名单。请刷新后重试。", 409);
+      ({ member, token } = register(input, group.members, reserved));
     } else {
       const member = authenticated;
       requireCondition(member, "请输入有效的个人通行码。", 401);
@@ -133,6 +154,22 @@ export async function updateGroup(id: string, input: Input, authorization: strin
         case "preferences":
           member.preferences = giftPreferences(input);
           break;
+        case "addRoster":
+          requireCondition(organizer, "只有组织者可以管理名单。", 403);
+          requireCondition(group.mode === "offline" && group.phase === "joining", "只有尚未开始复盘的线下抽签小组可以添加名单。");
+          addRoster(input, group.members);
+          break;
+        case "removeRoster": {
+          requireCondition(organizer, "只有组织者可以管理名单。", 403);
+          const target = field(input, "slot", 36);
+          requireCondition(group.mode === "offline" && group.phase === "joining" &&
+            group.members.some(person => person.id === target && !person.tokenHash), "只能移除尚未认领的名单。");
+          group.members = group.members.filter(person => person.id !== target);
+          for (const person of group.members) {
+            if (person.recipient === target) delete person.recipient;
+          }
+          break;
+        }
         case "draw":
           requireCondition(organizer, "只有组织者可以抽签。", 403);
           requireCondition(group.mode === "online" && group.phase === "joining" && group.members.length >= 2, "需要至少两位组员才能开始线上抽签。");
