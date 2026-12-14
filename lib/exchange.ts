@@ -31,13 +31,17 @@ export function identify(exchange: Exchange, authorization: string | null) {
   return exchange.members.find(member => member.tokenHash === tokenHash);
 }
 
+function giftPreferences(input: Input) {
+  return { likes: field(input, "likes", 400, false), avoid: field(input, "avoid", 400, false) };
+}
+
 function register(input: Input, members: Member[]) {
   const token = randomBytes(24).toString("base64url");
   const name = field(input, "name", 40);
   requireCondition(!members.some(person => person.name.toLowerCase() === name.toLowerCase()), "已经有人用了这个名字，请加上昵称以便区分。");
   const member: Member = {
     id: randomUUID(), name, address: field(input, "address", 500),
-    tokenHash: hash(token), shipped: false,
+    tokenHash: hash(token), shipped: false, preferences: giftPreferences(input),
   };
   members.push(member);
   return { member, token };
@@ -122,6 +126,13 @@ export async function updateGroup(id: string, input: Input, authorization: strin
       requireCondition(member, "请输入有效的个人通行码。", 401);
       const organizer = member.id === group.organizer;
       switch (action) {
+        case "delete":
+          requireCondition(organizer, "只有组织者可以删除小组。", 403);
+          await tx.query("DELETE FROM angel_groups WHERE id = $1", [id]);
+          return { deleted: true };
+        case "preferences":
+          member.preferences = giftPreferences(input);
+          break;
         case "draw":
           requireCondition(organizer, "只有组织者可以抽签。", 403);
           requireCondition(group.mode === "online" && group.phase === "joining" && group.members.length >= 2, "需要至少两位组员才能开始线上抽签。");

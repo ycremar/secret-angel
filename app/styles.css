@@ -165,3 +165,12 @@ legend { font-weight: 600; font-size: .91rem; padding: 0; }
   .nav .brand { font-size: 1.07rem; gap: 6px; }
   .nav .brand-icon { width: 30px; height: 30px; }
 }
+.gift-preferences { padding: 10px 13px; border-radius: 10px; background: #f0ede3; }
+.gift-preferences dt { font-size: .83rem; font-weight: 650; }
+.gift-preferences dd { margin: 2px 0 0; white-space: pre-wrap; }
+.gift-preferences dd + dt { margin-top: 8px; }
+.group-management { display: flex; justify-content: flex-end; }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: 9px; justify-content: flex-end; }
+.button.danger { color: var(--red); }
+.button.danger-fill { background: var(--red); color: var(--white); }
+.button.danger-fill:hover:not(:disabled) { background: #773732; }

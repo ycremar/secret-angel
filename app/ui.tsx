@@ -2,7 +2,18 @@
 
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, CalendarDays, Camera, Check, Copy, Gift, Heart, KeyRound, Link2, RefreshCw, Shuffle, Sparkles, Star, Users, Wallet, X } from "lucide-react";
-import type { ExchangeView, Phase } from "../lib/model";
+import type { ExchangeView, GiftPreferences, Phase } from "../lib/model";
+
+function forgetGroup(id: string) {
+  localStorage.removeItem(tokenKey(id));
+  localStorage.setItem(groupIndexKey, JSON.stringify(savedGroups().filter(group => group.id !== id)));
+}
+
+class ApiError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+  }
+}
 
 type Action = Record<string, unknown>;
 type Submit = (action: Action) => Promise<boolean>;
@@ -33,7 +44,7 @@ const phases: { id: Phase; title: string }[] = [
   { id: "review", title: "评分与猜测" }, { id: "revealed", title: "揭晓天使" },
 ];
 
-async function api(id?: string, token?: string, action?: Action) {
+async function api<T = { group: ExchangeView; token?: string }>(id?: string, token?: string, action?: Action) {
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = "Bearer " + token;
   if (action) headers["Content-Type"] = "application/json";
@@ -42,8 +53,8 @@ async function api(id?: string, token?: string, action?: Action) {
     body: action ? JSON.stringify({ ...action, id }) : undefined,
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "操作未完成，请重试。");
-  return data as { group: ExchangeView; token?: string };
+  if (!response.ok) throw new ApiError(data.error || "操作未完成，请重试。", response.status);
+  return data as T;
 }
 
 function values(event: FormEvent<HTMLFormElement>) {
@@ -188,10 +199,18 @@ export function Home() {
   </>;
 }
 
+function PreferenceFields({ preferences }: { preferences?: GiftPreferences }) {
+  return <>
+    <Field label="想收到的礼物方向（选填）"><textarea name="likes" defaultValue={preferences?.likes} maxLength={400} placeholder="例如 茶、桌游或实用的小物" /></Field>
+    <Field label="希望避开的礼物（选填）"><textarea name="avoid" defaultValue={preferences?.avoid} maxLength={400} placeholder="例如 香薰，或含坚果的食物" /></Field>
+  </>;
+}
+
 function MemberFields() {
   return <>
     <Field label="你的名字"><input name="name" autoComplete="name" maxLength={40} required /></Field>
     <Field label="你的收件地址"><textarea name="address" autoComplete="street-address" maxLength={500} required /></Field>
+    <PreferenceFields />
   </>;
 }
 
@@ -213,11 +232,20 @@ export function Group({ id }: { id: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [credentials, setCredentials] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [joinMode, setJoinMode] = useState<"join" | "restore">("join");
   const [shareUrl, setShareUrl] = useState("");
   const refresh = useCallback(async (current: string) => {
-    const result = await api(id, current);
-    setGroup(result.group);
+    try {
+      const result = await api(id, current);
+      setGroup(result.group);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        forgetGroup(id);
+        setGroup(undefined);
+      }
+      throw error;
+    }
   }, [id]);
   useEffect(() => {
     const saved = localStorage.getItem(tokenKey(id)) ?? "";
@@ -225,7 +253,7 @@ export function Group({ id }: { id: string }) {
     setShareUrl(location.origin + "/g/" + id);
     refresh(saved).catch(async error => {
       setError(errorMessage(error));
-      if (saved) {
+      if (saved && error instanceof ApiError && error.status === 401) {
         setToken("");
         await refresh("").catch(() => {});
       }
@@ -235,6 +263,12 @@ export function Group({ id }: { id: string }) {
     setBusy(true);
     setError("");
     try {
+      if (action.action === "delete") {
+        await api<{ deleted: true }>(id, token, action);
+        forgetGroup(id);
+        location.assign("/#my-groups");
+        return true;
+      }
       const result = await api(id, token, action);
       setGroup(result.group);
       if (result.token) {
@@ -245,6 +279,10 @@ export function Group({ id }: { id: string }) {
       return true;
     } catch (error) {
       setError(errorMessage(error));
+      if (error instanceof ApiError && error.status === 404) {
+        forgetGroup(id);
+        setGroup(undefined);
+      }
       window.scrollTo({ top: 0, behavior: "smooth" });
       return false;
     } finally {
@@ -299,9 +337,22 @@ export function Group({ id }: { id: string }) {
           setError("");
           void refresh(token).catch(error => setError(errorMessage(error)));
         }} />}
+        {me?.organizer && <div className="group-management">
+          <button className="button outline small danger" disabled={busy} onClick={() => setConfirmDelete(true)}>删除小组</button>
+        </div>}
       </>}
     </main>
     <Footer />
+    {confirmDelete && group && <Dialog title="删除小组？" close={() => setConfirmDelete(false)}>
+      <p>「{group.name}」及其组员资料、抽签结果、照片和评价会被永久删除。原邀请链接会失效。</p>
+      <div className="dialog-actions">
+        <button className="button outline" onClick={() => setConfirmDelete(false)}>取消</button>
+        <button className="button danger-fill" disabled={busy} onClick={() => {
+          setConfirmDelete(false);
+          void submit({ action: "delete" });
+        }}>永久删除</button>
+      </div>
+    </Dialog>}
     {credentials && me && <Dialog title="你的个人通行码" close={() => setCredentials(false)}>
       <p className="muted">请保存此通行码。换设备后，可通过邀请链接打开小组，再用它恢复你的身份。</p>
       <div className="credential"><code>{token}</code><CopyButton value={token}>复制</CopyButton></div>
@@ -355,6 +406,12 @@ function Workspace({ group, token, submit, busy, refresh }: {
         <div className="section-heading"><h2>我的送礼对象</h2><Gift size={20} /></div>
         {me.recipient ? <><strong className="recipient">{me.recipient.name}</strong>{me.recipient.address && <p className="address">{me.recipient.address}</p>}</> :
           <p className="muted">{group.mode === "offline" ? "请选择你在线下抽到的组员。" : "组织者抽签后，你可以在这里查看送礼对象和地址。"}</p>}
+        {me.recipient && <dl className="gift-preferences">
+          <dt>想收到的礼物方向</dt>
+          <dd>{me.recipient.preferences?.likes || "未填写"}</dd>
+          <dt>希望避开的礼物</dt>
+          <dd>{me.recipient.preferences?.avoid || "未填写"}</dd>
+        </dl>}
         {group.mode === "offline" && <form className="inline-form" key={me.recipient?.id ?? "unset"} onSubmit={event => void submit({ ...values(event), action: "recipient" })}>
           <Field label="线下抽签结果"><PersonSelect name="recipient" group={group} selected={me.recipient?.id} required /></Field>
           <button className="button outline small" disabled={busy}>保存</button>
@@ -362,6 +419,17 @@ function Workspace({ group, token, submit, busy, refresh }: {
         {group.mode === "offline" && group.phase === "revealed" && <p className="muted fine">揭晓页面保留揭晓当时的结果。</p>}
         {exchange && preparing && <button className="button outline small" disabled={busy} onClick={() => void submit({ action: "shipped", shipped: !self.shipped })}>{self.shipped ? "取消已送出标记" : "标记已送出"}</button>}
         {self.shipped && <p className="fine status"><Check size={15} /> 已送出礼物</p>}
+        <details className="address-editor"><summary>编辑我的礼物偏好</summary>
+          <form className="form" onSubmit={async event => {
+            const form = event.currentTarget;
+            if (await submit({ ...values(event), action: "preferences" })) {
+              form.closest("details")?.removeAttribute("open");
+            }
+          }}>
+            <PreferenceFields preferences={me.preferences} />
+            <button className="button outline small" disabled={busy}>保存礼物偏好</button>
+          </form>
+        </details>
         <details className="address-editor"><summary>编辑我的收件地址</summary>
           <form className="form" key={me.address} onSubmit={event => void submit({ ...values(event), action: "profile" })}>
             <Field label="收件地址"><textarea name="address" defaultValue={me.address} maxLength={500} required /></Field>

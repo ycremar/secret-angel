@@ -1,11 +1,17 @@
 export type Mode = "online" | "offline";
 export type Phase = "joining" | "exchange" | "review" | "revealed";
 
+export interface GiftPreferences {
+  likes: string;
+  avoid: string;
+}
+
 export interface Member {
   id: string;
   name: string;
   address: string;
   tokenHash: string;
+  preferences?: GiftPreferences;
   recipient?: string;
   shipped: boolean;
   gift?: { caption: string; photo: boolean; version: number };
@@ -50,8 +56,13 @@ export function view(exchange: Exchange, member?: Member) {
     revealed: member ? exchange.revealed : undefined,
     me: member ? {
       id: member.id, name: member.name, address: member.address,
+      preferences: member.preferences,
       organizer: member.id === exchange.organizer, guess: member.guess,
-      recipient: recipient && { id: recipient.id, name: recipient.name, address: mode === "online" ? recipient.address : undefined },
+      recipient: recipient && {
+        id: recipient.id, name: recipient.name,
+        address: mode === "online" ? recipient.address : undefined,
+        preferences: recipient.preferences,
+      },
     } : undefined,
   };
 }
