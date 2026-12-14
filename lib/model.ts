@@ -1,0 +1,59 @@
+export type Mode = "online" | "offline";
+export type Phase = "joining" | "exchange" | "review" | "revealed";
+
+export interface Member {
+  id: string;
+  name: string;
+  address: string;
+  tokenHash: string;
+  recipient?: string;
+  shipped: boolean;
+  gift?: { caption: string; photo: boolean; version: number };
+  guess?: string;
+}
+
+export interface Reaction {
+  author: string;
+  gift: string;
+  comment?: string;
+  score?: number;
+}
+
+export interface Exchange {
+  id: string;
+  name: string;
+  description: string;
+  budget: string;
+  deadline: string;
+  mode: Mode;
+  phase: Phase;
+  organizer: string;
+  members: Member[];
+  reactions: Reaction[];
+  revealed?: { giver: string; recipient: string }[];
+}
+
+export function view(exchange: Exchange, member?: Member) {
+  const { id, name, description, budget, deadline, mode, phase } = exchange;
+  const recipient = exchange.members.find(person => person.id === member?.recipient);
+  return {
+    id, name, description, budget, deadline, mode, phase,
+    memberCount: exchange.members.length,
+    members: member ? exchange.members.map(person => ({
+      id: person.id, name: person.name, shipped: person.shipped, gift: person.gift,
+      guessed: Boolean(person.guess),
+    })) : [],
+    reactions: member ? exchange.reactions.map(reaction => ({
+      ...reaction,
+      score: phase === "revealed" || reaction.author === member.id ? reaction.score : undefined,
+    })) : [],
+    revealed: member ? exchange.revealed : undefined,
+    me: member ? {
+      id: member.id, name: member.name, address: member.address,
+      organizer: member.id === exchange.organizer, guess: member.guess,
+      recipient: recipient && { id: recipient.id, name: recipient.name, address: mode === "online" ? recipient.address : undefined },
+    } : undefined,
+  };
+}
+
+export type ExchangeView = ReturnType<typeof view>;
